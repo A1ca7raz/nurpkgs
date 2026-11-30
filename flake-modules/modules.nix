@@ -57,7 +57,7 @@ in {
     quadlet = quadlet-nix.homeManagerModule.quadlet;
     sops = sops-nix.homeManagerModule;
 
-    noctalia = { ... }: {
+    noctalia = { pkgs, ... }: {
       imports = [
         noctalia.homeModules.default
       ];
