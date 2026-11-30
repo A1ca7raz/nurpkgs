@@ -56,6 +56,22 @@ in {
     };
     quadlet = quadlet-nix.homeManagerModule.quadlet;
     sops = sops-nix.homeManagerModule;
+
+    noctalia = { ... }: {
+      imports = [
+        noctalia.homeModules.default
+      ];
+
+      programs.noctalia.package = pkgs.noctalia-unstable;
+      programs.noctalia.settings.plugins.source = [
+        {
+          name = "official";
+          kind = "path";
+          location = "${noctalia-plugins}";
+          enabled = true;
+        }
+      ];
+    };
   };
 
   flake.lib = inputs.nix-std.lib;
