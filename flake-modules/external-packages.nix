@@ -25,6 +25,7 @@
           hermes-agent
           kimi-code
           paseo
+          paseo-desktop
           pi
           skills
         ;
