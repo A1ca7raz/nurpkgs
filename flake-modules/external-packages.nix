@@ -21,10 +21,10 @@
         inherit (llm-agents.packages.${pkgs.stdenv.hostPlatform.system})
           cli-proxy-api
           codex
-          dsh
           herdr
           hermes-agent
           kimi-code
+          paseo
           pi
           skills
         ;
