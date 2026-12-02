@@ -60,8 +60,10 @@ in {
     noctalia = { pkgs, ... }: {
       imports = [
         noctalia.homeModules.default
+        "${noctalia-greeter}/nix/nixos-module.nix"
       ];
 
+      services.displayManager.noctalia-greeter.package = pkgs.noctalia-greeter-unstable;
       programs.noctalia.package = pkgs.noctalia-unstable;
       programs.noctalia.settings.plugins.source = [
         {
