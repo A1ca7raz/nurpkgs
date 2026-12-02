@@ -30,6 +30,8 @@
           skills
         ;
 
+        luciole-unstable = luciole.packages.${system}.default;
+
         niri-unstable = niri-unstable.packages.${system}.niri;
 
         noctalia-unstable = noctalia.packages.${system}.default;

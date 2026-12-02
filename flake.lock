@@ -265,6 +265,26 @@
         "type": "github"
       }
     },
+    "luciole": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796178181,
+        "narHash": "sha256-9NXsGQ6hqxlLcz931Dxh+2/hxryDnAssP6BaKGwuU3c=",
+        "owner": "noctalia-dev",
+        "repo": "luciole",
+        "rev": "beb2c5449492bc6df0f36bccae3a3d4a2aa8312e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "noctalia-dev",
+        "repo": "luciole",
+        "type": "github"
+      }
+    },
     "niri-nix": {
       "inputs": {
         "nixpkgs": [
@@ -504,6 +524,7 @@
         "impermanence": "impermanence",
         "lanzaboote": "lanzaboote",
         "llm-agents": "llm-agents",
+        "luciole": "luciole",
         "niri-nix": "niri-nix",
         "niri-unstable": "niri-unstable",
         "nix-std": "nix-std",

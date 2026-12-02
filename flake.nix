@@ -91,6 +91,10 @@
       inputs.flake-parts.follows = "flake-parts";
       inputs.bun2nix.follows = "bun2nix";
     };
+    luciole = {
+      url = "github:noctalia-dev/luciole";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     niri-nix = {
       url = "git+https://codeberg.org/BANanaD3V/niri-nix";
       inputs.nixpkgs.follows = "nixpkgs";
