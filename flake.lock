@@ -418,6 +418,26 @@
         "type": "github"
       }
     },
+    "noctalia-greeter": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796147807,
+        "narHash": "sha256-iiDSVR5CRZBLm6SGYPvNBmQlNNhK2v5v2nsKwMm/b/o=",
+        "owner": "noctalia-dev",
+        "repo": "noctalia-greeter",
+        "rev": "89a5a3d7807badeb565deecdd7c2fa8686f9f3b8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "noctalia-dev",
+        "repo": "noctalia-greeter",
+        "type": "github"
+      }
+    },
     "noctalia-plugins": {
       "flake": false,
       "locked": {
@@ -532,6 +552,7 @@
         "nixpkgs": "nixpkgs",
         "nixpkgs-lib": "nixpkgs-lib",
         "noctalia": "noctalia",
+        "noctalia-greeter": "noctalia-greeter",
         "noctalia-plugins": "noctalia-plugins",
         "preservation": "preservation",
         "pyproject-build-systems": "pyproject-build-systems",

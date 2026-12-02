@@ -34,6 +34,8 @@
 
         niri-unstable = niri-unstable.packages.${system}.niri;
 
+        noctalia-greeter-unstable = noctalia-greeter.packages.${system}.default;
+
         noctalia-unstable = noctalia.packages.${system}.default;
 
         xwayland-satellite-unstable = xwayland-satellite-unstable.packages.${system}.default;
