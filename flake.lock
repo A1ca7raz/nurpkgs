@@ -285,6 +285,26 @@
         "url": "https://codeberg.org/BANanaD3V/niri-nix"
       }
     },
+    "niri-unstable": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795852143,
+        "narHash": "sha256-V9KPVcz3r5dfV6igWF5YJoffyVZhBt6V/AnqVJ3nMk0=",
+        "owner": "niri-wm",
+        "repo": "niri",
+        "rev": "0e0d706c3bb7efec978ae4d16190a1c85755dbea",
+        "type": "github"
+      },
+      "original": {
+        "owner": "niri-wm",
+        "repo": "niri",
+        "type": "github"
+      }
+    },
     "nix-std": {
       "locked": {
         "lastModified": 1710870712,
@@ -485,6 +505,7 @@
         "lanzaboote": "lanzaboote",
         "llm-agents": "llm-agents",
         "niri-nix": "niri-nix",
+        "niri-unstable": "niri-unstable",
         "nix-std": "nix-std",
         "nixpak": "nixpak",
         "nixpkgs": "nixpkgs",
@@ -500,7 +521,8 @@
         "spicetify": "spicetify",
         "systems": "systems_2",
         "treefmt-nix": "treefmt-nix",
-        "uv2nix": "uv2nix"
+        "uv2nix": "uv2nix",
+        "xwayland-satellite-unstable": "xwayland-satellite-unstable"
       }
     },
     "rust-overlay": {
@@ -652,6 +674,27 @@
       "original": {
         "owner": "pyproject-nix",
         "repo": "uv2nix",
+        "type": "github"
+      }
+    },
+    "xwayland-satellite-unstable": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": []
+      },
+      "locked": {
+        "lastModified": 1794832012,
+        "narHash": "sha256-7NKGOO1TFK1g24FgcG75QrU3YN6VvWIGXVVPsoXdqQk=",
+        "owner": "Supreeeme",
+        "repo": "xwayland-satellite",
+        "rev": "79aaba68930a674540f7deac8a5dd6106cf15dd7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Supreeeme",
+        "repo": "xwayland-satellite",
         "type": "github"
       }
     }

@@ -1,4 +1,4 @@
-{ inputs, lib, ... }:
+{ inputs, ... }:
 {
   perSystem = { pkgs, system, self', ... }:
     let
@@ -18,7 +18,7 @@
       };
 
       externalPackages = with inputs; {
-        inherit (llm-agents.packages.${pkgs.stdenv.hostPlatform.system})
+        inherit (llm-agents.packages.${system})
           cli-proxy-api
           codex
           herdr
@@ -30,12 +30,11 @@
           skills
         ;
 
-        inherit (niri-nix.packages.${pkgs.stdenv.hostPlatform.system})
-          niri-unstable
-          xwayland-satellite-unstable
-        ;
+        niri-unstable = niri-unstable.packages.${system}.niri;
 
-        noctalia-unstable = noctalia.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        noctalia-unstable = noctalia.packages.${system}.default;
+
+        xwayland-satellite-unstable = xwayland-satellite-unstable.packages.${system}.default;
       };
 
       cachedPackages = {
