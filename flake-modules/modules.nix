@@ -33,6 +33,13 @@ in {
 
       programs.niri.package = lib.mkDefault pkgs.niri-unstable;
     };
+    noctalia-greeter = { pkgs, ... }: {
+      imports = [
+        "${noctalia-greeter}/nix/nixos-module.nix"
+      ];
+
+      services.displayManager.noctalia-greeter.package = lib.mkDefault pkgs.noctalia-greeter-unstable;
+    };
     quadlet = quadlet-nix.nixosModules.quadlet;
     sops = sops-nix.nixosModules.sops;
 
@@ -60,10 +67,8 @@ in {
     noctalia = { pkgs, ... }: {
       imports = [
         noctalia.homeModules.default
-        "${noctalia-greeter}/nix/nixos-module.nix"
       ];
 
-      services.displayManager.noctalia-greeter.package = pkgs.noctalia-greeter-unstable;
       programs.noctalia.package = pkgs.noctalia-unstable;
       programs.noctalia.settings.plugins.source = [
         {
