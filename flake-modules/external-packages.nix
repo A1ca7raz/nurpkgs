@@ -35,8 +35,8 @@
           dsh-desktop-official   # 桌面版（dsh-desktop 是它的别名，勿重复）
           dsh-runtime            # 必须：所有客户端的运行时闭包都引用它
         ;
-        dsh-web = dsh-nix.lgeacyPackages.${system}.presets.web;         # web 版
-        dsh-web-ui = dsh-nix.lgeacyPackages.${system}.presets.web-ui;   # web + 主题组件
+        dsh-web = dsh-nix.legacyPackages.${system}.presets.web;         # web 版
+        dsh-web-ui = dsh-nix.legacyPackages.${system}.presets.web-ui;   # web + 主题组件
 
         luciole-unstable = luciole.packages.${system}.default;
 
