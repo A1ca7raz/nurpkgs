@@ -17,7 +17,7 @@
         };
       };
 
-      externalPackages = with inputs; rec {
+      externalPackages = with inputs; {
         inherit (llm-agents.packages.${system})
           cli-proxy-api
           codex
