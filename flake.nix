@@ -59,6 +59,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.nix-github-actions.follows = "";
     };
+    dsh-nix = {
+      url = "github:Moraxyc/deepseek-harness.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+    };
     disko = {
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";

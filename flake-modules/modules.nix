@@ -21,6 +21,7 @@ in {
   flake.nixosModules = with inputs; {
     colmena = colmena.nixosModules.deploymentOptions;
     disko = disko.nixosModules.disko;
+    dsh = dsh-nix.nixosModules.default;
     # TODO: https://github.com/NousResearch/hermes-agent/blame/main/nix/nixosModules.nix
     # hermes = hermes-agent.nixosModules.default;
     home-manager = home-manager.nixosModules.home-manager;
@@ -61,6 +62,7 @@ in {
       wayland.windowManager.niri.package = lib.mkDefault pkgs.niri-unstable;
       wayland.windowManager.niri.settings.xwayland-satellite.path = lib.mkDefault (lib.getExe pkgs.xwayland-satellite-unstable);
     };
+    dsh = dsh-nix.homeModules.default;
     quadlet = quadlet-nix.homeManagerModule.quadlet;
     sops = sops-nix.homeManagerModule;
 

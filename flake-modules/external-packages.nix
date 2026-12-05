@@ -30,6 +30,14 @@
           skills
         ;
 
+        inherit (dsh-nix.packages.${system})
+          dsh                    # CLI（web profile 也由它启动）
+          dsh-desktop-official   # 桌面版（dsh-desktop 是它的别名，勿重复）
+          dsh-runtime            # 必须：所有客户端的运行时闭包都引用它
+        ;
+        dsh-web    = dshPackages.presets.web;      # web 版
+        dsh-web-ui = dshPackages.presets.web-ui;   # web + 主题组件
+
         luciole-unstable = luciole.packages.${system}.default;
 
         niri-unstable = niri-unstable.packages.${system}.niri;
