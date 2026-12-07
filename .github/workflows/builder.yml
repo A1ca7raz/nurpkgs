@@ -103,7 +103,7 @@ jobs:
         purge-primary-key: never
 
     - name: 0-4. Setup Cachix
-      uses: cachix/cachix-action@v17
+      uses: cachix/cachix-action@v18
       with:
         name: '${{ secrets.CACHIX_CACHE }}'
         authToken: '${{ secrets.CACHIX_ACCESS_TOKEN }}'
