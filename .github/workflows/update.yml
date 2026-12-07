@@ -89,7 +89,7 @@ jobs:
           ref: main
 
       - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v35
+        uses: nixbuild/nix-quick-install-action@v36
 
       - name: 0-3. Enumerate non-primary inputs
         id: list
@@ -118,7 +118,7 @@ jobs:
           fetch-depth: 2
 
       - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v35
+        uses: nixbuild/nix-quick-install-action@v36
         with:
           nix_conf: ${{ env.nix_conf }}
 
@@ -216,7 +216,7 @@ jobs:
           ref: main
 
       - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v35
+        uses: nixbuild/nix-quick-install-action@v36
 
       - name: 0-3. Enumerate updaters
         id: list
@@ -242,7 +242,7 @@ jobs:
           fetch-depth: 2
 
       - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v35
+        uses: nixbuild/nix-quick-install-action@v36
         with:
           nix_conf: ${{ env.nix_conf }}
 

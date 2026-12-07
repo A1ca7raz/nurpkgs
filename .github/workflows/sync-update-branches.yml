@@ -33,7 +33,7 @@ jobs:
           token: ${{ secrets.GH_PR_PAT }}
 
       - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v35
+        uses: nixbuild/nix-quick-install-action@v36
         with:
           nix_conf: ${{ env.nix_conf }}
 
