@@ -19,14 +19,7 @@
 
       externalPackages = with inputs; {
         inherit (llm-agents.packages.${system})
-          cli-proxy-api
-          codex
           herdr
-          hermes-agent
-          kimi-code
-          paseo
-          paseo-desktop
-          pi
           skills
         ;
 
