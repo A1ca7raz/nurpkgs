@@ -6,11 +6,11 @@
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "fcitx5-pinyin-moegirl";
-  version = "20260911";
+  version = "20261211";
 
   src = fetchurl {
     url = "https://github.com/outloudvi/mw2fcitx/releases/download/${finalAttrs.version}/moegirl.dict";
-    hash = "sha256-FZGi1+t6RLQ7B068IFLsSkkvyyfrYy8hXBmP7MuYFtA=";
+    hash = "sha256-aeh1Zxry5ef6ttC6b3xC8Y+PjJQFGmgFGevgmIkzavw=";
   };
 
   dontUnpack = true;
