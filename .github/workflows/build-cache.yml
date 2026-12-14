@@ -32,12 +32,26 @@ jobs:
         with:
           nix_conf: ${{ env.nix_conf }}
 
+      - name: 0-3. Restore last-built marker
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci/last-built-sha
+          key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            last-built-sha-
+
       - name: 1-1. Detect packages to build
         id: detect
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            # Manual run: build everything.
+          base=""
+          if [ "${{ github.event_name }}" = "push" ] && [ -s .ci/last-built-sha ]; then
+            # Cumulative diff since the last successfully built commit, so
+            # changes from runs cancelled by newer pushes are picked up again.
+            base=$(cat .ci/last-built-sha)
+          fi
+          if [ -z "$base" ]; then
+            # Manual run or missing marker: build everything.
             entries=$(
               for o in packages legacyPackages checks; do
                 nix eval --json ".#$o.x86_64-linux" --apply 'builtins.attrNames' \
@@ -46,7 +60,7 @@ jobs:
             )
           else
             # Push: build only what actually changed (drvPath diff).
-            entries=$(.github/scripts/drv-diff.sh "${{ github.event.before }}" "${{ github.sha }}")
+            entries=$(.github/scripts/drv-diff.sh "$base" "${{ github.sha }}")
           fi
           entries=$(jq -c 'map(split(".") | {output: .[0], package: (.[1:] | join("."))})' <<< "$entries")
           echo "entries=$entries" >> "$GITHUB_OUTPUT"
@@ -73,22 +87,27 @@ jobs:
   post-build:
     needs: [ build ]
     # Notify on a finished build only: empty matrix (skipped) and superseded
-    # runs (cancelled by a newer push) stay silent.
-    if: ${{ always() && github.event_name == 'push' && (needs.build.result == 'success' || needs.build.result == 'failure') }}
+    # runs (cancelled by a newer push) stay silent. A cancelled run loses
+    # nothing: detect diffs against the last successfully built commit, so
+    # the next surviving run picks its changes up again.
+    if: ${{ always() && ((github.event_name == 'push' && (needs.build.result == 'success' || needs.build.result == 'failure')) || (github.event_name == 'workflow_dispatch' && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
     steps:
       - name: 0-1. Checkout repository
+        if: github.event_name == 'push'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
 
       - name: 0-2. Install Nix
+        if: github.event_name == 'push'
         uses: nixbuild/nix-quick-install-action@v36
 
       - name: Generate notification message
+        if: github.event_name == 'push'
         id: notify
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -152,6 +171,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Send notification
+        if: github.event_name == 'push'
         env:
           RECEIVER_ID: ${{ secrets.TG_RECEIVER_ID }}
           BOT_KEY: ${{ secrets.TG_BOT_KEY }}
@@ -161,3 +181,16 @@ jobs:
           # the ``` fences and link brackets, so messages arrive unparsed.
           pip install "apprise<2"
           apprise -vv -b "$MESSAGE" "tgram://$BOT_KEY/$RECEIVER_ID/?format=markdown" || true
+
+      - name: 2-1. Record last-built commit
+        if: needs.build.result == 'success'
+        run: |
+          mkdir -p .ci
+          echo "${{ github.sha }}" > .ci/last-built-sha
+
+      - name: 2-2. Save last-built marker
+        if: needs.build.result == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: .ci/last-built-sha
+          key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
