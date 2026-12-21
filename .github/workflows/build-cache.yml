@@ -33,7 +33,7 @@ jobs:
           nix_conf: ${{ env.nix_conf }}
 
       - name: 0-3. Restore last-built marker
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .ci/last-built-sha
           key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
@@ -190,7 +190,7 @@ jobs:
 
       - name: 2-2. Save last-built marker
         if: needs.build.result == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .ci/last-built-sha
           key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
