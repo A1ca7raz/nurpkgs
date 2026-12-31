@@ -57,7 +57,6 @@
     colmena = {
       url = "github:zhaofengli/colmena";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nix-github-actions.follows = "";
     };
     dsh-nix = {
       url = "github:Moraxyc/deepseek-harness.nix";
@@ -136,6 +135,11 @@
       url = "github:Gerg-L/spicetify-nix";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.systems.follows = "systems";
+    };
+    umbriel = {
+      url = "github:noctalia-dev/umbriel";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.xdg-desktop-portal-umbriel.inputs.nixpkgs.follows = "nixpkgs";
     };
     xwayland-satellite-unstable = {
       url = "github:Supreeeme/xwayland-satellite";

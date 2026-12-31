@@ -39,6 +39,10 @@
 
         noctalia-unstable = noctalia.packages.${system}.default;
 
+        umbriel = umbriel.packages.${system}.default;
+        
+        xdg-desktop-portal-umbriel = umbriel.packages.${system}.xdg-desktop-portal-umbriel;
+        
         xwayland-satellite-unstable = xwayland-satellite-unstable.packages.${system}.default;
       };
 

@@ -1,5 +1,7 @@
 { lib, inputs, self, ... }:
 let
+  inherit (lib) mkDefault;
+  
   nixConfig = {
     extra-substituters = [
       "https://a1ca7raz-nur.cachix.org"
@@ -32,18 +34,26 @@ in {
         niri-nix.nixosModules.default
       ];
 
-      programs.niri.package = lib.mkDefault pkgs.niri-unstable;
+      programs.niri.package = mkDefault pkgs.niri-unstable;
     };
     noctalia-greeter = { pkgs, ... }: {
       imports = [
         "${noctalia-greeter}/nix/nixos-module.nix"
       ];
 
-      services.displayManager.noctalia-greeter.package = lib.mkDefault pkgs.noctalia-greeter-unstable;
+      services.displayManager.noctalia-greeter.package = mkDefault pkgs.noctalia-greeter-unstable;
     };
     quadlet = quadlet-nix.nixosModules.quadlet;
     sops = sops-nix.nixosModules.sops;
 
+    umbriel = { pkgs, ... }: {
+      imports = [
+        umbriel.nixosModules.default
+      ];
+
+      programs.umbriel.package = mkDefault pkgs.umbriel;
+    };
+    
     default = { ... }: {
       nix.settings = nixConfig;
 
@@ -59,8 +69,8 @@ in {
         niri-nix.homeModules.default
       ];
 
-      wayland.windowManager.niri.package = lib.mkDefault pkgs.niri-unstable;
-      wayland.windowManager.niri.settings.xwayland-satellite.path = lib.mkDefault (lib.getExe pkgs.xwayland-satellite-unstable);
+      wayland.windowManager.niri.package = mkDefault pkgs.niri-unstable;
+      wayland.windowManager.niri.settings.xwayland-satellite.path = mkDefault (lib.getExe pkgs.xwayland-satellite-unstable);
     };
     dsh = dsh-nix.homeModules.default;
     quadlet = quadlet-nix.homeManagerModule.quadlet;
@@ -80,6 +90,14 @@ in {
           enabled = true;
         }
       ];
+    };
+
+    umbriel = { pkgs, ... }: {
+      imports = [
+        umbriel.homeModules.default
+      ];
+
+      programs.umbriel.package = mkDefault pkgs.umbriel;
     };
   };
 
