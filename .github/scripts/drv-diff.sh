@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# drv-diff.sh <base> <head>
+# drv-diff.sh [--matrix] <base> <head>
+# An empty base requests a full build. --matrix includes versions for reporting.
 #
 # Diffs the derivation paths of all buildable flake outputs
 # (.#packages / .#legacyPackages / .#checks on x86_64-linux) between two
@@ -25,6 +26,8 @@ OUTPUTS=("packages" "legacyPackages" "checks")
 
 log() { printf '[drv-diff] %s\n' "$*" >&2; }
 
+matrix=false
+if [[ ${1:-} == --matrix ]]; then matrix=true; shift; fi
 if [ "$#" -ne 2 ]; then
   log "usage: drv-diff.sh <base> <head>"
   exit 2
@@ -61,7 +64,7 @@ resolve_target() {
   if git -C "$REPO_ROOT" rev-parse --verify --quiet "${target}^{commit}" > /dev/null; then
     wt=$(mktemp -d /tmp/drv-diff.XXXXXX)
     log "checking out $target into worktree $wt"
-    git -C "$REPO_ROOT" worktree add --detach "$wt" "$target" >&2
+    git -C "$REPO_ROOT" worktree add --detach "$wt" "$target" >&2 || return 1
     WORKTREES+=("$wt")
     TARGET_DIR=$wt
     return 0
@@ -70,41 +73,38 @@ resolve_target() {
   return 1
 }
 
-# eval_drvs <dir>: print a JSON object mapping "<output>.<attr>" -> drvPath.
-# Non-derivation attributes map to null (they only matter if they ever
-# become derivations, which shows up as a null -> path change).
+# Capture versions while the derivations are already being evaluated.
 eval_drvs() {
-  local dir=$1 output json
+  local dir=$1 output json map
   local maps=()
   for output in "${OUTPUTS[@]}"; do
     if ! json=$(cd "$dir" && nix eval --json ".#${output}.${SYSTEM}" \
-      --apply 'builtins.mapAttrs (_: drv: drv.drvPath or null)'); then
+      --apply 'builtins.mapAttrs (_: drv: {
+        path = drv.drvPath or null;
+        version = (builtins.tryEval (drv.version or "")).value;
+      })'); then
       log "ERROR: evaluation of .#${output}.${SYSTEM} failed in $dir"
       return 1
     fi
-    maps+=("$(jq --arg o "$output" \
-      '[to_entries[] | {key: "\($o).\(.key)", value: .value}] | from_entries' \
-      <<< "$json")")
+    map=$(jq -ce --arg o "$output" 'with_entries(.key = "\($o).\(.key)")' <<< "$json") || return 1
+    maps+=("$map")
   done
   printf '%s\n' "${maps[@]}" | jq -s 'add'
 }
 
-resolve_target "$BASE"
-BASE_DIR=$TARGET_DIR
 resolve_target "$HEAD"
-HEAD_DIR=$TARGET_DIR
-
-if ! HEAD_JSON=$(eval_drvs "$HEAD_DIR"); then
-  log "head ($HEAD) evaluation failed"
-  exit 1
+HEAD_JSON=$(eval_drvs "$TARGET_DIR") || { log "head ($HEAD) evaluation failed"; exit 1; }
+BASE_JSON='{}'
+if [[ -n $BASE ]]; then
+  if ! resolve_target "$BASE" || ! BASE_JSON=$(eval_drvs "$TARGET_DIR"); then
+    log "base ($BASE) unavailable; falling back to full build"
+    BASE_JSON='{}'
+  fi
 fi
 
-if ! BASE_JSON=$(eval_drvs "$BASE_DIR"); then
-  log "base ($BASE) evaluation failed; falling back to full build"
-  jq -c --argjson head "$HEAD_JSON" '$head | keys' <<< '{}'
-  exit 0
-fi
-
-jq -cn --argjson base "$BASE_JSON" --argjson head "$HEAD_JSON" '
-  (($base | keys) + ($head | keys) | unique) as $ks |
-  [$ks[] | select(($base[.] // null) != ($head[.] // null) and ($head[.] != null))]'
+jq -cn --argjson base "$BASE_JSON" --argjson head "$HEAD_JSON" --argjson matrix "$matrix" '
+  [$head | keys[] as $k | select($head[$k].path != null and $head[$k].path != $base[$k].path) |
+    if $matrix then
+      ($k | split(".")) as $parts |
+      {output: $parts[0], package: ($parts[1:] | join(".")), version: ($head[$k].version // "")}
+    else $k end]'

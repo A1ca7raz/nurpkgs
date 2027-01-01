@@ -14,7 +14,7 @@ on:
           - checks
       package:
         description: Package to build
-        required: false
+        required: true
         type: string
       arch:
         description: Architecture
@@ -34,6 +34,11 @@ on:
         default: true
         type: boolean
   workflow_call:
+    secrets:
+      CACHIX_CACHE:
+        required: false
+      CACHIX_ACCESS_TOKEN:
+        required: false
     inputs:
       output:
         description: "Flake output (packages|legacyPackages|checks)"
@@ -46,7 +51,7 @@ on:
         type: string
       package:
         description: Package to build
-        required: false
+        required: true
         type: string
       arch:
         description: Architecture
@@ -54,84 +59,94 @@ on:
         type: string
       push_cache:
         description: Push cache
-        default: true
+        default: false
         type: boolean
       pre_check:
         description: Check evaluation
         default: false
         type: boolean
 
-env:
-  nix_conf: |
-    keep-env-derivations = true
-    keep-outputs = true
-
 jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      actions: write
+      contents: read
     env:
       CI_MODE: 1
       CACHIX_CACHE: ${{ secrets.CACHIX_CACHE }}
-      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_ACCESS_TOKEN }}
+      INSTALLABLE: .#${{ inputs.output }}.${{ inputs.arch }}."${{ inputs.package }}"
+      CACHE_PREFIX: nur-v2-${{ inputs.arch }}-${{ inputs.output }}-${{ inputs.package }}-
 
     steps:
     - name: 0-1. Checkout repository
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         # Empty string falls back to the event's default ref; bump-check
         # passes the PR head sha explicitly so the legs build exactly the
         # PR head, not the ephemeral merge commit.
         ref: ${{ inputs.ref }}
+        persist-credentials: false
 
     - name: 0-2. Install Nix
-      uses: nixbuild/nix-quick-install-action@v36
+      uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       with:
-        nix_conf: ${{ env.nix_conf }}
+        nix_conf: |
+          keep-env-derivations = true
+          keep-outputs = true
 
     - name: 0.3. Setup cache
-      uses: nix-community/cache-nix-action@v7
+      uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
       with:
-        primary-key: nur-${{ runner.os }}-individual-${{ inputs.package }}-${{ hashFiles('flake.lock') }}
-        restore-prefixes-first-match: nur-${{ runner.os }}-shared-${{ hashFiles('flake.lock') }}
+        primary-key: ${{ env.CACHE_PREFIX }}${{ hashFiles('flake.lock') }}
+        restore-prefixes-first-match: ${{ env.CACHE_PREFIX }}
         gc-max-store-size-linux: 1G
-        purge: true
-        purge-prefixes: nur-${{ runner.os }}-individual-${{ inputs.package }}-
-        purge-created: 0
-        purge-primary-key: never
+        purge: false
 
     - name: 0-4. Setup Cachix
-      uses: cachix/cachix-action@v18
+      if: env.CACHIX_CACHE != ''
+      uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18
       with:
-        name: '${{ secrets.CACHIX_CACHE }}'
-        authToken: '${{ secrets.CACHIX_ACCESS_TOKEN }}'
+        name: ${{ env.CACHIX_CACHE }}
         skipPush: true
 
-    - name: 1-1. Show flake metadata
+    - name: 1-1. Check evaluation
       if: inputs.pre_check
-      run: nix flake metadata
-
-    - name: 1-2. Show flake information
-      if: inputs.pre_check
-      run: nix flake show
-
-    - name: 1-3. Check evaluation
-      if: inputs.pre_check
-      run: nix flake check --no-build --no-allow-import-from-derivation
+      run: |
+        nix flake metadata
+        nix flake show
+        nix flake check --no-build --no-allow-import-from-derivation
 
     - name: 2-1. Build ${{ inputs.output }}.${{ inputs.package }}
-      run: |
-        nix build .#${{ inputs.output }}.${{ inputs.arch }}.${{ inputs.package }} -v --show-trace
+      run: nix build "$INSTALLABLE^*" --no-link --print-out-paths -v --show-trace > "$RUNNER_TEMP/buildpaths"
 
     - name: 3-1. Push cache to Cachix
-      if: inputs.push_cache
+      if: inputs.push_cache && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      env:
+        CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_ACCESS_TOKEN }}
       run: |
-        nix eval --raw .#${{ inputs.output }}.${{ inputs.arch }}.${{ inputs.package }} \
-          --apply 'drv: builtins.concatStringsSep "\n" (map (x: "${drv.${x}}") drv.outputs)' > .buildpaths
-        for n in $(seq 1 4); do
-          cat .buildpaths | cachix push $CACHIX_CACHE
-          [[ $? == 0 ]] && break
+        : "${CACHIX_CACHE:?missing cache name}" "${CACHIX_AUTH_TOKEN:?missing cache token}"
+        test -s "$RUNNER_TEMP/buildpaths"
+        for attempt in 1 2 3 4; do
+          if cachix push "$CACHIX_CACHE" < "$RUNNER_TEMP/buildpaths"; then exit 0; fi
+          sleep "$attempt"
         done
-        # bash ./.github/push_cache.sh "${{ inputs.output }}" "${{ inputs.arch }}" "${{ inputs.package }}"
+        exit 1
+
+    - name: Record build result
+      if: always() && github.event_name == 'push'
+      continue-on-error: true
+      env:
+        OUTPUT: ${{ inputs.output }}
+        PACKAGE: ${{ inputs.package }}
+        RESULT: ${{ job.status }}
+      run: |
+        jq -n --arg output "$OUTPUT" --arg package "$PACKAGE" --arg result "$RESULT" \
+          '{output: $output, package: $package, result: $result}' > "$RUNNER_TEMP/result.json"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      if: always() && github.event_name == 'push'
+      continue-on-error: true
+      with:
+        name: result-${{ inputs.output }}-${{ inputs.package }}
+        path: ${{ runner.temp }}/result.json
+        overwrite: true
+        retention-days: 7

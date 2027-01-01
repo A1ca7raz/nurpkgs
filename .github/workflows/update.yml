@@ -1,382 +1,129 @@
 name: "[Update] Inputs & packages"
 
 on:
+  workflow_call:
+    inputs:
+      from_primary:
+        required: true
+        type: boolean
+    secrets:
+      GH_PR_PAT:
+        required: true
+      TG_RECEIVER_ID:
+        required: false
+      TG_BOT_KEY:
+        required: false
   workflow_dispatch:
   pull_request:
     types: [closed]
     branches: [main]
 
 concurrency:
-  # Shared with sync-update-branches.yml: both create and force-push
-  # update/* branches, so they must never run at the same time.
-  group: update-branch-maintenance
+  # The calling primary workflow already holds the maintenance lock.
+  group: ${{ inputs.from_primary && github.run_id || 'update-branch-maintenance' }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
-  contents: write
-  pull-requests: write
-
-env:
-  nix_conf: |
-    keep-env-derivations = true
-    keep-outputs = true
+  contents: read
+  pull-requests: read
 
 jobs:
-  # Gate: decide whether phase 2 may run. Phase 1 lives in
-  # update-primary.yml; its 主输入 updates are prioritized and block
-  # everything here.
   gate:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.merged &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.ref == 'update/flake/primary')
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.gate.outputs.skip }}
-      reason: ${{ steps.gate.outputs.reason }}
     steps:
-      - name: 0-1. Checkout repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
-
-      - name: 1-1. Evaluate gate
-        id: gate
+          persist-credentials: false
+      - id: gate
         env:
-          GH_TOKEN: ${{ secrets.GH_PR_PAT }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          PR_MERGED: ${{ github.event.pull_request.merged }}
-        run: |
-          set -euo pipefail
-          skip=false
-          reason=""
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: .github/scripts/update-gate.sh
 
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            # Event-driven path: only a MERGED primary-inputs PR fires
-            # phase 2.
-            if [ "$PR_MERGED" = "true" ] && echo "$PR_HEAD_REF" | grep -qEx "update/flake/primary"; then
-              reason="merged primary-inputs PR from $PR_HEAD_REF"
-            else
-              skip=true
-              reason="not a merged primary-inputs PR (head: $PR_HEAD_REF, merged: $PR_MERGED)"
-            fi
-          else
-            # Manual dispatch: blocked only by an open primary-inputs PR.
-            open=$(gh pr list --base main --limit 100 --json headRefName --jq '.[].headRefName' \
-              | grep -Ex "update/flake/primary" || true)
-            if [ -n "$open" ]; then
-              skip=true
-              reason="open primary-inputs PR: $open"
-            else
-              reason="manual dispatch; no open primary-inputs PR"
-            fi
-          fi
-
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
-          echo "reason=$reason" >> "$GITHUB_OUTPUT"
-          echo "Gate: skip=$skip ($reason)"
-
-  # ------------------------------------------------------------------
-  # Non-primary flake inputs, one PR per input, no cap.
-  # ------------------------------------------------------------------
-  list-flake-inputs:
+  list:
     needs: gate
-    if: ${{ needs.gate.outputs.skip != 'true' }}
+    if: needs.gate.outputs.skip == 'false'
     runs-on: ubuntu-latest
     outputs:
       inputs: ${{ steps.list.outputs.inputs }}
-    steps:
-      - name: 0-1. Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: main
-
-      - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v36
-
-      - name: 0-3. Enumerate non-primary inputs
-        id: list
-        run: |
-          set -euo pipefail
-          all=$(nix flake metadata --json | jq -r '.locks.nodes.root.inputs | keys[]')
-          primary=$(jq -r '.primaryFlakeInputs[]' .github/ci-config.json)
-          others=$(comm -23 <(sort <<< "$all") <(sort <<< "$primary") | jq -R . | jq -sc .)
-          echo "inputs=$others" >> "$GITHUB_OUTPUT"
-          echo "Non-primary inputs: $others"
-
-  update-flake-input:
-    name: flake/${{ matrix.input }}
-    needs: list-flake-inputs
-    if: ${{ needs.list-flake-inputs.outputs.inputs != '[]' }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        input: ${{ fromJSON(needs.list-flake-inputs.outputs.inputs) }}
-    steps:
-      - name: 0-1. Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: main
-          fetch-depth: 2
-
-      - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v36
-        with:
-          nix_conf: ${{ env.nix_conf }}
-
-      - name: 1-1. Update input ${{ matrix.input }}
-        id: bump
-        run: |
-          set -euo pipefail
-          name='${{ matrix.input }}'
-          old_rev=$(.github/scripts/lock-rev-info.sh flake.lock "$name")
-          nix flake lock --update-input "$name"
-          if git diff --quiet flake.lock; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          new_rev=$(.github/scripts/lock-rev-info.sh flake.lock "$name")
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-          # Version changes of repo packages caused by this input bump:
-          # evaluate .#packages versions against the old and the new lock.
-          cp flake.lock /tmp/new.lock
-          git checkout -- flake.lock
-          before=$(nix eval --json .#packages.x86_64-linux --apply \
-            'builtins.mapAttrs (n: p: (builtins.tryEval (p.version or "?")).value)')
-          cp /tmp/new.lock flake.lock
-          after=$(nix eval --json .#packages.x86_64-linux --apply \
-            'builtins.mapAttrs (n: p: (builtins.tryEval (p.version or "?")).value)')
-          pkg_changes=$(jq -rn --argjson b "$before" --argjson a "$after" \
-            '$b | to_entries[] | select($a[.key] != .value) | "  - \(.key): \(.value) -> \($a[.key])"')
-
-          {
-            echo 'entry<<EOF'
-            echo "- $name: $old_rev -> $new_rev"
-            if [ -n "$pkg_changes" ]; then
-              echo "$pkg_changes"
-            fi
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
-
-          old_short=${old_rev%% *}; old_date=${old_rev#*\(}; old_date=${old_date%\)}
-          new_short=${new_rev%% *}; new_date=${new_rev#*\(}; new_date=${new_date%\)}
-          echo "title=$name: $old_short-$old_date -> $new_short-$new_date" >> "$GITHUB_OUTPUT"
-          {
-            echo 'body<<EOF'
-            echo '### Changelog of flake inputs'
-            printf -- '- **%s**: %s -> %s\n' "$name" "$old_rev" "$new_rev"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
-
-      - name: 1-2. Create Pull Request
-        if: steps.bump.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ secrets.GH_PR_PAT }}
-          branch: update/flake/${{ matrix.input }}
-          base: main
-          title: ${{ steps.bump.outputs.title }}
-          body: ${{ steps.bump.outputs.body }}
-          commit-message: ${{ steps.bump.outputs.title }}
-          add-paths: flake.lock
-          delete-branch: true
-
-      - name: 1-3. Record status
-        if: always()
-        run: |
-          mkdir -p status
-          if [ "${{ steps.bump.outcome }}" = "failure" ]; then
-            echo "- ${{ matrix.input }}: update failed [X]" > status/entry.md
-          elif [ "${{ steps.bump.outputs.changed }}" = "true" ]; then
-            echo "${{ steps.bump.outputs.entry }}" > status/entry.md
-          else
-            echo "- ${{ matrix.input }}: up to date" > status/entry.md
-          fi
-
-      - name: 1-4. Upload status
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: status-flake-${{ matrix.input }}
-          path: status/
-          if-no-files-found: ignore
-
-  # ------------------------------------------------------------------
-  # Packages, dynamic matrix over updater.<system> entries.
-  # ------------------------------------------------------------------
-  list-updaters:
-    needs: gate
-    if: ${{ needs.gate.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
-    outputs:
       updaters: ${{ steps.list.outputs.updaters }}
     steps:
-      - name: 0-1. Checkout repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
-
-      - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v36
-
-      - name: 0-3. Enumerate updaters
-        id: list
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      - id: list
         run: |
+          set -euo pipefail
+          inputs=$(jq -c --slurpfile cfg .github/ci-config.json \
+            '(.nodes[.root].inputs | keys) - $cfg[0].primaryFlakeInputs' flake.lock)
           updaters=$(nix eval .#updater.x86_64-linux --apply builtins.attrNames --json | jq -c .)
+          echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
           echo "updaters=$updaters" >> "$GITHUB_OUTPUT"
-          echo "Updaters: $updaters"
 
-  update-packages:
-    name: pkg/${{ matrix.updater }}
-    needs: list-updaters
-    if: ${{ needs.list-updaters.outputs.updaters != '[]' }}
-    runs-on: ubuntu-latest
+  flake:
+    name: flake/${{ matrix.input }}
+    needs: list
+    if: needs.list.outputs.inputs != '' && needs.list.outputs.inputs != '[]'
+    uses: ./.github/workflows/update-target.yml
+    secrets:
+      GH_PR_PAT: ${{ secrets.GH_PR_PAT }}
     strategy:
       fail-fast: false
       matrix:
-        updater: ${{ fromJSON(needs.list-updaters.outputs.updaters) }}
-    steps:
-      - name: 0-1. Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: main
-          fetch-depth: 2
+        input: ${{ fromJSON(needs.list.outputs.inputs) }}
+    with:
+      target: flake/${{ matrix.input }}
+      status: status-flake-${{ matrix.input }}
 
-      - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v36
-        with:
-          nix_conf: ${{ env.nix_conf }}
-
-      - name: 1-1. Capture versions before update
-        id: before
-        run: |
-          set -euo pipefail
-          name='${{ matrix.updater }}'
-          nix eval --json ".#updater.x86_64-linux.$name.packages" > /tmp/packages.json
-          : > /tmp/versions_before.txt
-          for p in $(jq -r '.[]' /tmp/packages.json); do
-            v=$(nix eval --raw ".#packages.x86_64-linux.$p.version" 2>/dev/null || echo '?')
-            echo "$p $v" >> /tmp/versions_before.txt
-          done
-          cat /tmp/versions_before.txt
-
-      - name: 1-2. Run updater script
-        id: run
-        run: |
-          if nix run ".#updater.x86_64-linux.${{ matrix.updater }}.script"; then
-            echo "failed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "failed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: 1-3. Detect working tree changes
-        if: steps.run.outputs.failed != 'true'
-        id: diff
-        run: |
-          if git status --porcelain | grep -q .; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: 1-4. Capture versions after & build PR text
-        if: steps.diff.outputs.changed == 'true'
-        id: text
-        run: |
-          set -euo pipefail
-          name='${{ matrix.updater }}'
-          : > /tmp/versions_after.txt
-          while read -r p oldv; do
-            newv=$(nix eval --raw ".#packages.x86_64-linux.$p.version" 2>/dev/null || echo '?')
-            echo "$p $newv" >> /tmp/versions_after.txt
-          done < /tmp/versions_before.txt
-
-          body=$(join <(sort /tmp/versions_before.txt) <(sort /tmp/versions_after.txt) \
-            | awk '{printf "- **%s**: %s -> %s\n", $1, $2, $3}')
-          count=$(wc -l < /tmp/versions_after.txt)
-          if [ "$count" -eq 1 ]; then
-            oldv=$(awk 'NR==1 {print $2}' /tmp/versions_before.txt)
-            newv=$(awk 'NR==1 {print $2}' /tmp/versions_after.txt)
-            entry="- $name: $oldv -> $newv"
-            title="$name: $oldv -> $newv"
-          else
-            entry="- $name: $count packages updated"
-            title="$name: bump $count packages"
-          fi
-          echo "entry=$entry" >> "$GITHUB_OUTPUT"
-          {
-            echo 'title<<EOF'
-            echo "$title"
-            echo EOF
-            echo 'body<<EOF'
-            echo '### Changelog of packages'
-            echo "$body"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
-
-      - name: 1-5. Create Pull Request
-        if: steps.diff.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ secrets.GH_PR_PAT }}
-          branch: update/source/${{ matrix.updater }}
-          base: main
-          title: ${{ steps.text.outputs.title }}
-          body: ${{ steps.text.outputs.body }}
-          commit-message: ${{ steps.text.outputs.title }}
-          delete-branch: true
-
-      - name: 1-6. Record status
-        if: always()
-        run: |
-          mkdir -p status
-          if [ "${{ steps.run.outcome }}" = "failure" ] || [ "${{ steps.run.outputs.failed }}" = "true" ]; then
-            echo "- ${{ matrix.updater }}: update failed [X]" > status/entry.md
-          elif [ "${{ steps.diff.outputs.changed }}" = "true" ]; then
-            echo "${{ steps.text.outputs.entry }}" > status/entry.md
-          else
-            echo "- ${{ matrix.updater }}: up to date" > status/entry.md
-          fi
-
-      - name: 1-7. Upload status
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: status-pkg-${{ matrix.updater }}
-          path: status/
-          if-no-files-found: ignore
+  packages:
+    name: pkg/${{ matrix.updater }}
+    needs: list
+    if: needs.list.outputs.updaters != '' && needs.list.outputs.updaters != '[]'
+    uses: ./.github/workflows/update-target.yml
+    secrets:
+      GH_PR_PAT: ${{ secrets.GH_PR_PAT }}
+    strategy:
+      fail-fast: false
+      matrix:
+        updater: ${{ fromJSON(needs.list.outputs.updaters) }}
+    with:
+      target: source/${{ matrix.updater }}
+      status: status-pkg-${{ matrix.updater }}
 
   notify:
-    needs: [gate, update-flake-input, update-packages]
-    if: ${{ always() && needs.gate.outputs.skip != 'true' }}
+    needs: [gate, list, flake, packages]
+    if: "!cancelled() && (needs.gate.result == 'failure' || needs.gate.outputs.skip == 'false')"
     runs-on: ubuntu-latest
     steps:
-      - name: 1-1. Download update statuses
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
-          pattern: status-*
+          pattern: 'status-{flake,pkg}-*'
           path: status
-          # No merge-multiple: every artifact holds status/entry.md and
-          # would overwrite each other; keep one dir per artifact.
-
-      - name: 1-2. Send Telegram summary
-        env:
+      - env:
+          MODE: update
+          UPSTREAM_FAILED: ${{ contains(needs.*.result, 'failure') || steps.download.outcome == 'failure' }}
+          INPUTS: ${{ needs.list.outputs.inputs || '[]' }}
+          UPDATERS: ${{ needs.list.outputs.updaters || '[]' }}
           RECEIVER_ID: ${{ secrets.TG_RECEIVER_ID }}
           BOT_KEY: ${{ secrets.TG_BOT_KEY }}
         run: |
-          entries=$(grep -h -v ': up to date$' status/*/*.md 2>/dev/null || true)
-          if [ -n "$entries" ]; then
-            # Pin <2: apprise 2.0.0 rewrites Telegram markdown and escapes
-            # the ``` fences and link brackets, so messages arrive unparsed.
-            pip install "apprise<2"
-            {
-              echo "🔔 nurpkgs update needs review:"
-              echo
-              echo '```'
-              echo "$entries"
-              echo '```'
-            } > message.txt
-            apprise -vv -b "$(cat message.txt)" "tgram://$BOT_KEY/$RECEIVER_ID/?format=markdown" || true
-          else
-            echo "Nothing to review; skipping notification."
-          fi
+          EXPECTED=$(jq -n --argjson inputs "$INPUTS" --argjson updaters "$UPDATERS" '($inputs + $updaters) | length')
+          export EXPECTED
+          .github/scripts/notify.sh

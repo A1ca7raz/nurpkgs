@@ -1,4 +1,5 @@
 {
+  "compatibilityInputs": ["llm-agents", "dsh-nix"],
   "primaryFlakeInputs": [
     "nixpkgs",
     "nixpkgs-lib",

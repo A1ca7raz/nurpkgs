@@ -1,0 +1,75 @@
+name: "[Util] Update target"
+
+on:
+  workflow_call:
+    outputs:
+      changed:
+        value: ${{ jobs.update.outputs.changed }}
+    secrets:
+      GH_PR_PAT:
+        required: true
+    inputs:
+      target:
+        required: true
+        type: string
+      status:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.bump.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+        with:
+          nix_conf: |
+            keep-env-derivations = true
+            keep-outputs = true
+      - id: bump
+        env:
+          TARGET: ${{ inputs.target }}
+        run: .github/scripts/update.sh "$TARGET"
+      - if: steps.bump.outputs.changed == 'true'
+        id: pr
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8
+        with:
+          token: ${{ secrets.GH_PR_PAT }}
+          branch: update/${{ inputs.target }}
+          base: main
+          title: ${{ steps.bump.outputs.title }}
+          body: ${{ steps.bump.outputs.body }}
+          commit-message: ${{ steps.bump.outputs.title }}
+          add-paths: ${{ startsWith(inputs.target, 'flake/') && 'flake.lock' || '' }}
+          delete-branch: true
+      - if: inputs.target == 'flake/primary' && steps.pr.outputs.pull-request-number != ''
+        env:
+          NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+          URL: ${{ steps.pr.outputs.pull-request-url }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/status"
+          {
+            echo "🔔 nurpkgs update of primary inputs needs review: [#$NUMBER]($URL)"
+            printf '\n```\n'; cat "$RUNNER_TEMP/update-changes"; echo '```'
+          } > "$RUNNER_TEMP/status/entry.md"
+      - if: failure()
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/status"
+          echo "- $TARGET: update failed [X]" > "$RUNNER_TEMP/status/entry.md"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ inputs.status }}
+          path: ${{ runner.temp }}/status/
+          if-no-files-found: ignore

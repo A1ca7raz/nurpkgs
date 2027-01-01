@@ -6,128 +6,53 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: update-branch-maintenance
+  cancel-in-progress: false
+  queue: max
 
 permissions:
-  contents: write
-  pull-requests: write
-
-env:
-  nix_conf: |
-    keep-env-derivations = true
-    keep-outputs = true
+  contents: read
+  pull-requests: read
 
 jobs:
-  # 主输入（primary inputs）：白名单中的 flake inputs，一次性合并更新为
-  # 单个 PR（update/flake/primary）；其更新优先并阻塞其他更新
-  # （update.yml 的 gate 在该 PR 开放期间跳过 phase 2）。
   update:
-    runs-on: ubuntu-latest
-    steps:
-      - name: 0-1. Checkout repository
-        uses: actions/checkout@v7
-        with:
-          ref: main
-          fetch-depth: 2
+    uses: ./.github/workflows/update-target.yml
+    secrets:
+      GH_PR_PAT: ${{ secrets.GH_PR_PAT }}
+    with:
+      target: flake/primary
+      status: status-primary
 
-      - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v36
-        with:
-          nix_conf: ${{ env.nix_conf }}
-
-      - name: 1-1. Update all primary inputs
-        id: bump
-        run: |
-          set -euo pipefail
-          : > /tmp/revs.txt
-          for name in $(jq -r '.primaryFlakeInputs[]' .github/ci-config.json); do
-            old_rev=$(.github/scripts/lock-rev-info.sh flake.lock "$name")
-            nix flake lock --update-input "$name"
-            new_rev=$(.github/scripts/lock-rev-info.sh flake.lock "$name")
-            echo "$name|$old_rev|$new_rev" >> /tmp/revs.txt
-          done
-          if git diff --quiet flake.lock; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            np=$(awk -F'|' '$1 == "nixpkgs" {
-              split($2, o, " "); split($3, n, " ");
-              gsub(/[()]/, "", o[2]); gsub(/[()]/, "", n[2]);
-              printf "%s-%s -> %s-%s", o[1], o[2], n[1], n[2]
-            }' /tmp/revs.txt)
-            echo "title=nixpkgs: $np" >> "$GITHUB_OUTPUT"
-            {
-              echo 'body<<EOF'
-              echo '### Changelog of flake inputs'
-              awk -F'|' '$2 != $3 {printf "- **%s**: %s -> %s\n", $1, $2, $3}' /tmp/revs.txt
-              echo EOF
-            } >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: 1-2. Create Pull Request
-        if: steps.bump.outputs.changed == 'true'
-        id: cpr
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ secrets.GH_PR_PAT }}
-          branch: update/flake/primary
-          base: main
-          title: ${{ steps.bump.outputs.title }}
-          body: ${{ steps.bump.outputs.body }}
-          commit-message: ${{ steps.bump.outputs.title }}
-          add-paths: flake.lock
-          delete-branch: true
-
-      - name: 1-3. Record status
-        if: always()
-        run: |
-          mkdir -p status
-          if [ "${{ steps.bump.outcome }}" = "failure" ]; then
-            echo "❌ nurpkgs update of primary inputs FAILED" > status/entry.md
-          elif [ "${{ steps.bump.outputs.changed }}" = "true" ]; then
-            {
-              echo "🔔 nurpkgs update of primary inputs needs review: [#${{ steps.cpr.outputs.pull-request-number }}](${{ steps.cpr.outputs.pull-request-url }})"
-              echo
-              echo '```'
-              awk -F'|' '$2 != $3 {printf "- %s: %s -> %s\n", $1, $2, $3}' /tmp/revs.txt
-              echo '```'
-            } > status/entry.md
-          fi
-          # No changes -> no entry.md -> no notification (old behavior).
-
-      - name: 1-4. Upload status
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: status-primary
-          path: status/
-          if-no-files-found: ignore
+  secondary:
+    needs: update
+    if: needs.update.outputs.changed == 'false'
+    uses: ./.github/workflows/update.yml
+    with:
+      from_primary: true
+    secrets:
+      GH_PR_PAT: ${{ secrets.GH_PR_PAT }}
+      TG_RECEIVER_ID: ${{ secrets.TG_RECEIVER_ID }}
+      TG_BOT_KEY: ${{ secrets.TG_BOT_KEY }}
 
   summary:
     needs: update
-    if: always()
+    if: "!cancelled() && (needs.update.result == 'failure' || needs.update.outputs.changed == 'true')"
     runs-on: ubuntu-latest
     steps:
-      - name: 1-1. Download statuses
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
           pattern: status-primary*
           path: status
-          merge-multiple: true
-
-      - name: 1-2. Send Telegram summary
-        env:
+      - env:
+          MODE: primary
+          EXPECTED: ${{ needs.update.outputs.changed == 'true' && 1 || 0 }}
+          UPSTREAM_FAILED: ${{ needs.update.result == 'failure' || steps.download.outcome == 'failure' }}
           RECEIVER_ID: ${{ secrets.TG_RECEIVER_ID }}
           BOT_KEY: ${{ secrets.TG_BOT_KEY }}
-        run: |
-          msg=$(cat status/*.md 2>/dev/null || true)
-          if [ -n "$msg" ]; then
-            # Pin <2: apprise 2.0.0 rewrites Telegram markdown and escapes
-            # the ``` fences and link brackets, so messages arrive unparsed.
-            pip install "apprise<2"
-            apprise -vv -b "$msg" "tgram://$BOT_KEY/$RECEIVER_ID/?format=markdown" || true
-          else
-            echo "Nothing to review; skipping notification."
-          fi
+        run: .github/scripts/notify.sh

@@ -2,12 +2,14 @@ name: "[PR] Build check"
 
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   nix_conf: |
@@ -15,56 +17,33 @@ env:
     keep-outputs = true
 
 jobs:
+  validate:
+    uses: ./.github/workflows/ci-check.yml
+
   detect:
     runs-on: ubuntu-latest
     outputs:
       entries: ${{ steps.detect.outputs.entries }}
     steps:
-      - name: 0-1. Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # Same-repo PRs only: checking out head code under pull_request
-          # is safe (fork PRs would get neither secrets nor this far).
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-
-      - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v36
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
         with:
           nix_conf: ${{ env.nix_conf }}
-
-      - name: 1-1. Diff derivation paths (base vs head)
-        id: detect
+      - id: detect
         env:
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          # drv-diff exits 1 when head evaluation fails; that must turn the
-          # PR red, so fail this step instead of emitting empty entries.
-          set -euo pipefail
-          if [ "$PR_HEAD_REF" = "update/flake/primary" ]; then
-            # Primary-inputs PR (nixpkgs & friends): always build everything,
-            # even when individual drvPaths are unchanged.
-            raw=$(
-              for o in packages legacyPackages checks; do
-                nix eval --json ".#$o.x86_64-linux" --apply 'builtins.attrNames' \
-                  | jq --arg o "$o" -r '.[] | "\($o).\(.)"'
-              done | jq -R . | jq -sc .
-            )
-          else
-            raw=$(.github/scripts/drv-diff.sh \
-              "${{ github.event.pull_request.base.sha }}" HEAD)
-          fi
-          entries=$(jq -c 'map(split(".") | {output: .[0], package: (.[1:] | join("."))})' <<< "$raw")
-          echo "entries=$entries" >> "$GITHUB_OUTPUT"
-          echo "Changed entries: $entries"
+          BASE: ${{ github.event.pull_request.base.sha }}
+          FULL_BUILD: ${{ github.event.pull_request.head.ref == 'update/flake/primary' }}
+        run: .github/scripts/detect.sh
 
   build:
     needs: detect
-    if: ${{ needs.detect.outputs.entries != '' && needs.detect.outputs.entries != '[]' }}
-    secrets: inherit
-    permissions:
-      contents: write
-      actions: write
+    if: needs.detect.outputs.entries != '' && needs.detect.outputs.entries != '[]'
+    secrets:
+      CACHIX_CACHE: ${{ secrets.CACHIX_CACHE }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,3 +55,21 @@ jobs:
       ref: ${{ github.event.pull_request.head.sha }}
       push_cache: false
       pre_check: false
+
+  pr-check:
+    needs: [validate, detect, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          VALIDATE: ${{ needs.validate.result }}
+          DETECT: ${{ needs.detect.result }}
+          BUILD: ${{ needs.build.result }}
+          ENTRIES: ${{ needs.detect.outputs.entries }}
+        run: |
+          [[ $VALIDATE == success && $DETECT == success && -n $ENTRIES ]] || exit 1
+          if [[ $ENTRIES == '[]' ]]; then
+            [[ $BUILD == skipped ]]
+          else
+            [[ $BUILD == success ]]
+          fi

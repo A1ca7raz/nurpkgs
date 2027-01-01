@@ -7,3 +7,9 @@ update:
 bump:
 	git add flake.lock
 	git commit -m "lock: bump on `date +'%Y%m%d'`"
+
+.PHONY: check-ci
+check-ci:
+	actionlint
+	shellcheck .github/scripts/*.sh .github/tests/*.sh
+	bash .github/tests/ci.sh

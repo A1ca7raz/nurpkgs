@@ -2,13 +2,15 @@ name: "[Auto] Build binary cache"
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   nix_conf: |
@@ -17,62 +19,37 @@ env:
 
 jobs:
   detect:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       entries: ${{ steps.detect.outputs.entries }}
-
     steps:
-      - name: 0-1. Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-
-      - name: 0-2. Install Nix
-        uses: nixbuild/nix-quick-install-action@v36
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
         with:
           nix_conf: ${{ env.nix_conf }}
-
-      - name: 0-3. Restore last-built marker
-        uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ci/last-built-sha
           key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            last-built-sha-
-
-      - name: 1-1. Detect packages to build
-        id: detect
+          restore-keys: last-built-sha-
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
-          set -euo pipefail
-          base=""
-          if [ "${{ github.event_name }}" = "push" ] && [ -s .ci/last-built-sha ]; then
-            # Cumulative diff since the last successfully built commit, so
-            # changes from runs cancelled by newer pushes are picked up again.
-            base=$(cat .ci/last-built-sha)
-          fi
-          if [ -z "$base" ]; then
-            # Manual run or missing marker: build everything.
-            entries=$(
-              for o in packages legacyPackages checks; do
-                nix eval --json ".#$o.x86_64-linux" --apply 'builtins.attrNames' \
-                  | jq --arg o "$o" -r '.[] | "\($o).\(.)"'
-              done | jq -R . | jq -sc .
-            )
-          else
-            # Push: build only what actually changed (drvPath diff).
-            entries=$(.github/scripts/drv-diff.sh "$base" "${{ github.sha }}")
-          fi
-          entries=$(jq -c 'map(split(".") | {output: .[0], package: (.[1:] | join("."))})' <<< "$entries")
-          echo "entries=$entries" >> "$GITHUB_OUTPUT"
-          echo "Changed entries: $entries"
+          base=
+          [ "$EVENT" != push ] || [ ! -s .ci/last-built-sha ] || base=$(cat .ci/last-built-sha)
+          BASE="$base" .github/scripts/detect.sh
 
   build:
     needs: detect
-    if: ${{ needs.detect.outputs.entries != '' && needs.detect.outputs.entries != '[]' }}
-    secrets: inherit
-    permissions:
-      contents: write
-      actions: write
+    if: needs.detect.outputs.entries != '' && needs.detect.outputs.entries != '[]'
+    secrets:
+      CACHIX_CACHE: ${{ secrets.CACHIX_CACHE }}
+      CACHIX_ACCESS_TOKEN: ${{ secrets.CACHIX_ACCESS_TOKEN }}
     strategy:
       fail-fast: false
       matrix:
@@ -84,113 +61,46 @@ jobs:
       push_cache: true
       pre_check: false
 
-  post-build:
-    needs: [ build ]
-    # Notify on a finished build only: empty matrix (skipped) and superseded
-    # runs (cancelled by a newer push) stay silent. A cancelled run loses
-    # nothing: detect diffs against the last successfully built commit, so
-    # the next surviving run picks its changes up again.
-    if: ${{ always() && ((github.event_name == 'push' && (needs.build.result == 'success' || needs.build.result == 'failure')) || (github.event_name == 'workflow_dispatch' && needs.build.result == 'success')) }}
+  checkpoint:
+    needs: build
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
     steps:
-      - name: 0-1. Checkout repository
-        if: github.event_name == 'push'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-
-      - name: 0-2. Install Nix
-        if: github.event_name == 'push'
-        uses: nixbuild/nix-quick-install-action@v36
-
-      - name: Generate notification message
-        if: github.event_name == 'push'
-        id: notify
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ github.run_id }}
-          REPO: ${{ github.repository }}
-          RESULT: ${{ needs.build.result }}
-          COMMIT_SHA: ${{ github.sha }}
-          COMMIT_URL: ${{ github.event.head_commit.url }}
-          COMMIT_TS: ${{ github.event.head_commit.timestamp }}
-        run: |
-          set -euo pipefail
-          short_sha=${COMMIT_SHA:0:7}
-          commit_date="${COMMIT_TS:0:4}${COMMIT_TS:5:2}${COMMIT_TS:8:2}"
-
-          # Per-leg results; matrix legs are named
-          # "build (<output>, <package>) / build".
-          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq \
-            '.jobs[] | select(.name | startswith("build (")) | [.name, .conclusion, .html_url] | @tsv' \
-            > legs.tsv
-
-          # Package versions at the built commit, per flake output.
-          for out in packages legacyPackages checks; do
-            nix eval --json ".#$out.x86_64-linux" --apply \
-              'builtins.mapAttrs (n: p: (builtins.tryEval (p.version or "")).value)' \
-              > "versions-$out.json"
-          done
-
-          # Telegram legacy markdown parses _, *, `, [ in bare text.
-          # shellcheck disable=SC2016
-          esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/_/\\_/g' -e 's/\*/\\*/g' -e 's/`/\\`/g' -e 's/\[/\\[/g'; }
-
-          total=0; failed=0
-          : > entries.tsv
-          while IFS=$'\t' read -r leg conclusion url; do
-            spec=${leg#build (}; spec=${spec%) / build}
-            out=${spec%%, *}; pkg=${spec#*, }
-            ver=$(jq -r --arg n "$pkg" '.[$n] // ""' "versions-$out.json")
-            name="*$(esc "$pkg")*"
-            if [ "$conclusion" = success ]; then
-              if [ -n "$ver" ]; then line="🟢 $name: $(esc "$ver")"; else line="🟢 $name"; fi
-            else
-              failed=$((failed + 1))
-              if [ -n "$ver" ]; then line="🔴 $name: [$(esc "$ver")]($url) FAILED"; else line="🔴 $name: [FAILED]($url)"; fi
-            fi
-            total=$((total + 1))
-            printf '%s\t%s\n' "$out.$pkg" "$line" >> entries.tsv
-          done < legs.tsv
-
-          if [ "$failed" -eq 0 ]; then
-            header="nurpkgs@[$short_sha ($commit_date)]($COMMIT_URL): $total built"
-          else
-            header="nurpkgs@[$short_sha ($commit_date)]($COMMIT_URL): $failed/$total FAILED"
-          fi
-
-          {
-            echo 'message<<EOF'
-            echo "$header"
-            echo
-            sort -t $'\t' -k1,1 entries.tsv | cut -f2-
-            echo 'EOF'
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Send notification
-        if: github.event_name == 'push'
-        env:
-          RECEIVER_ID: ${{ secrets.TG_RECEIVER_ID }}
-          BOT_KEY: ${{ secrets.TG_BOT_KEY }}
-          MESSAGE: ${{ steps.notify.outputs.message }}
-        run: |
-          # Pin <2: apprise 2.0.0 rewrites Telegram markdown and escapes
-          # the ``` fences and link brackets, so messages arrive unparsed.
-          pip install "apprise<2"
-          apprise -vv -b "$MESSAGE" "tgram://$BOT_KEY/$RECEIVER_ID/?format=markdown" || true
-
-      - name: 2-1. Record last-built commit
-        if: needs.build.result == 'success'
-        run: |
+      - run: |
           mkdir -p .ci
-          echo "${{ github.sha }}" > .ci/last-built-sha
-
-      - name: 2-2. Save last-built marker
-        if: needs.build.result == 'success'
-        uses: actions/cache/save@v4
+          echo "$GITHUB_SHA" > .ci/last-built-sha
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ci/last-built-sha
           key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
+
+  notify:
+    needs: [detect, build]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      (needs.detect.result == 'failure' || needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: download
+        if: needs.detect.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: result-*
+          path: results
+      - id: notify
+        if: needs.detect.result == 'success'
+        env:
+          ENTRIES: ${{ needs.detect.outputs.entries }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
+          COMMIT_TS: ${{ github.event.head_commit.timestamp }}
+        run: .github/scripts/build-notification.sh
+      - env:
+          RECEIVER_ID: ${{ secrets.TG_RECEIVER_ID }}
+          BOT_KEY: ${{ secrets.TG_BOT_KEY }}
+          MESSAGE: ${{ steps.notify.outputs.message }}
+          UPSTREAM_FAILED: ${{ needs.detect.result == 'failure' || steps.download.outcome == 'failure' }}
+        run: .github/scripts/notify.sh
