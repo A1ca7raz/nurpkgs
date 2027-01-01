@@ -1,16 +1,17 @@
 {
-  callPackage,
+  fetchurl,
   lib,
   stdenv,
 }:
 let
-  # Local nvfetcher pin (see ./nvfetcher.toml); upstream versions come
-  # from Arch Linux packaging, which nix-update cannot track.
-  sources = callPackage ./_sources/generated.nix { };
-  source = sources.fcitx5-pinyin-zhwiki;
+  source = import ./version.nix;
 in
 stdenv.mkDerivation {
-  inherit (source) pname version src;
+  pname = "fcitx5-pinyin-zhwiki";
+  inherit (source) version;
+  src = fetchurl {
+    inherit (source) url hash;
+  };
   dontUnpack = true;
   installPhase = ''
     install -Dm644 $src $out/share/fcitx5/pinyin/dictionaries/zhwiki.dict
