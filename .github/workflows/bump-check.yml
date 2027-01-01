@@ -40,7 +40,8 @@ jobs:
         run: .github/scripts/detect.sh
 
   build:
-    name: ${{ matrix.entry.output }}.${{ matrix.entry.arch }}.${{ matrix.entry.package }}
+    # Keep a literal name when GitHub skips the matrix before expanding it.
+    name: build
     needs: detect
     if: needs.detect.outputs.entries != '' && needs.detect.outputs.entries != '[]'
     secrets:

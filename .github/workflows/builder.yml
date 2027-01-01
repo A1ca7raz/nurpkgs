@@ -72,6 +72,7 @@ on:
 
 jobs:
   build:
+    name: ${{ inputs.output }}.${{ inputs.arch }}.${{ inputs.package }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
