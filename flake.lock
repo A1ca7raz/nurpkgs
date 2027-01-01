@@ -315,11 +315,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796230989,
-        "narHash": "sha256-CiWOgpitofT1DxYYwM52wi5ZVwfgdXwSNCJ2+jFtqrw=",
+        "lastModified": 1798761758,
+        "narHash": "sha256-8VcSej6Yh72AX8fUjkXnYyMHCPHenraSAbArOhpwH9M=",
         "ref": "refs/heads/main",
-        "rev": "d04815784531bf1fe5e467ab78e75378a2efcd41",
-        "revCount": 231,
+        "rev": "8de65041e84a54c7c871774fbcf72e275a21388b",
+        "revCount": 249,
         "type": "git",
         "url": "https://codeberg.org/BANanaD3V/niri-nix"
       },
