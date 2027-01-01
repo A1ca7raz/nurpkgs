@@ -26,11 +26,19 @@ unevaluable base selects all builds. Head evaluation errors fail the check.
 The stable `pr-check` job accepts an empty matrix only after successful
 detection and successful workflow tests, lint and flake evaluation.
 
-Main builds compare against the last successful published SHA. Manual
-main builds select all outputs. Cache keys include architecture, output,
-package and lock hash, with a same-package fallback. Only main publication
-receives a Cachix write token. Successful publication checkpoints the SHA
-independently of artifact reporting and Telegram.
+Main pushes compare against the commit at `refs/heads/ci/last-built`.
+Manual main builds and pushes without a usable checkpoint select all outputs.
+Only the checkpoint job can write this branch. It fast-forwards to the event
+commit after successful publication or a successful empty diff, independently
+of artifact reporting and Telegram. A stale rerun cannot rewind the branch.
+If main history is rewritten, reconcile a divergent checkpoint manually.
+
+Actions cache keys include architecture, output, package and the SHA-256 of
+the full drvPath, with a same-package fallback. Matrix jobs reuse the path
+from detection. Manual package builds evaluate it directly. Each selected
+target still runs `nix build` for all outputs. Nix uses Cachix as a substituter
+when configured and builds missing outputs locally. Only main publication
+receives a Cachix write token.
 
 Run `make check-ci` with actionlint, ShellCheck, Git, Bash and jq available.
 The offline tests use temporary repositories and stub Nix and GitHub calls.

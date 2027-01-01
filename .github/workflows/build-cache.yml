@@ -31,17 +31,14 @@ jobs:
       - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
         with:
           nix_conf: ${{ env.nix_conf }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ci/last-built-sha
-          key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: last-built-sha-
       - id: detect
         env:
           EVENT: ${{ github.event_name }}
         run: |
           base=
-          [ "$EVENT" != push ] || [ ! -s .ci/last-built-sha ] || base=$(cat .ci/last-built-sha)
+          if [[ $EVENT == push ]]; then
+            base=$(.github/scripts/checkpoint.sh read)
+          fi
           BASE="$base" .github/scripts/detect.sh
 
   build:
@@ -58,20 +55,25 @@ jobs:
     with:
       output: ${{ matrix.entry.output }}
       package: ${{ matrix.entry.package }}
+      drv_path: ${{ matrix.entry.drvPath }}
       push_cache: true
       pre_check: false
 
   checkpoint:
-    needs: build
+    needs: [detect, build]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.detect.result == 'success' &&
+      (needs.build.result == 'success' ||
+       (needs.build.result == 'skipped' && needs.detect.outputs.entries == '[]'))
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          mkdir -p .ci
-          echo "$GITHUB_SHA" > .ci/last-built-sha
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          path: .ci/last-built-sha
-          key: last-built-sha-${{ github.run_id }}-${{ github.run_attempt }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - run: .github/scripts/checkpoint.sh advance
 
   notify:
     needs: [detect, build]

@@ -44,6 +44,10 @@ on:
         description: "Flake output (packages|legacyPackages|checks)"
         default: "packages"
         type: string
+      drv_path:
+        description: Derivation path from build detection
+        type: string
+        default: ""
       ref:
         description: "Git ref to checkout (empty = event default)"
         required: false
@@ -75,7 +79,7 @@ jobs:
       CI_MODE: 1
       CACHIX_CACHE: ${{ secrets.CACHIX_CACHE }}
       INSTALLABLE: .#${{ inputs.output }}.${{ inputs.arch }}."${{ inputs.package }}"
-      CACHE_PREFIX: nur-v2-${{ inputs.arch }}-${{ inputs.output }}-${{ inputs.package }}-
+      CACHE_PREFIX: "nur-v3-${{ inputs.arch }}-${{ inputs.output }}-${{ inputs.package }}:"
 
     steps:
     - name: 0-1. Checkout repository
@@ -94,10 +98,15 @@ jobs:
           keep-env-derivations = true
           keep-outputs = true
 
+    - id: cache-key
+      env:
+        DRV_PATH: ${{ inputs.drv_path }}
+      run: .github/scripts/cache-key.sh
+
     - name: 0.3. Setup cache
       uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
       with:
-        primary-key: ${{ env.CACHE_PREFIX }}${{ hashFiles('flake.lock') }}
+        primary-key: ${{ env.CACHE_PREFIX }}${{ steps.cache-key.outputs.hash }}
         restore-prefixes-first-match: ${{ env.CACHE_PREFIX }}
         gc-max-store-size-linux: 1G
         purge: false

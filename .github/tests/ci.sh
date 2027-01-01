@@ -46,7 +46,8 @@ case "$1 $2" in
       *packages.*) cat drv.json ;;
       *) echo '{}' ;;
     esac ;;
-  'eval --raw') cat version ;;
+  'eval --raw')
+    if [[ $3 == *.drvPath ]]; then jq -r .pkg.path new/drv.json; else cat version; fi ;;
   'run '*)
     [[ -z ${GH_TOKEN:-} ]] || exit 5
     if [[ $2 == *broken* ]]; then touch leftover; exit 3; fi
@@ -95,7 +96,17 @@ echo '{"pkg":{"path":"a","version":"1"},"a.b":{"path":"b","version":"2"},"meta":
 expect_failure "$scripts/drv-diff.sh" old broken
 BASE=new HEAD=new FULL_BUILD=true "$scripts/detect.sh"
 entries=$(sed -n 's/^entries=//p' "$GITHUB_OUTPUT")
-jq -e 'length == 2 and .[0].package == "a.b" and .[0].version == "2"' <<< "$entries" >/dev/null
+jq -e 'length == 2 and .[0].package == "a.b" and .[0].version == "2" and .[0].drvPath == "b"' <<< "$entries" >/dev/null
+
+echo "Cache keys: manual and matrix builds agree, only drvPath changes invalidate the key"
+GITHUB_OUTPUT="$tmp/manual" INSTALLABLE='.#packages.x86_64-linux."pkg"' "$scripts/cache-key.sh"
+echo >> flake.lock
+GITHUB_OUTPUT="$tmp/matrix" DRV_PATH=$(jq -r '.[1].drvPath' <<< "$entries") "$scripts/cache-key.sh"
+git restore flake.lock
+cmp "$tmp/manual" "$tmp/matrix"
+grep -Eq '^hash=[0-9a-f]{64}$' "$tmp/matrix"
+GITHUB_OUTPUT="$tmp/changed" DRV_PATH=b "$scripts/cache-key.sh"
+if cmp -s "$tmp/changed" "$tmp/matrix"; then exit 1; fi
 
 echo "Notification: missing artifacts must be reported"
 mkdir -p results/one
@@ -149,6 +160,26 @@ echo "Updater failure, isolated sync and stale lease"
 expect_failure "$scripts/update.sh" source/broken
 git init -q --bare "$tmp/remote"
 git remote add origin "$tmp/remote"
+echo "Checkpoint: bootstrap, advance, stale checkout, rerun and non-main commit"
+git push -q origin HEAD:refs/heads/main
+[[ -z $("$scripts/checkpoint.sh" read) ]]
+"$scripts/checkpoint.sh" advance
+first=$(git rev-parse HEAD)
+[[ $("$scripts/checkpoint.sh" read) == "$first" ]]
+git commit -qm "no build changes" --allow-empty
+expect_failure "$scripts/checkpoint.sh" advance
+git push -q origin HEAD:refs/heads/main
+[[ $("$scripts/drv-diff.sh" "$("$scripts/checkpoint.sh" read)" .) == '[]' ]]
+"$scripts/checkpoint.sh" advance
+latest=$(git rev-parse HEAD)
+[[ $("$scripts/checkpoint.sh" read) == "$latest" ]]
+git checkout -q --detach "$first"
+[[ -z $("$scripts/checkpoint.sh" read) ]]
+"$scripts/checkpoint.sh" advance
+git update-ref -d refs/remotes/origin/ci/last-built
+expect_failure "$scripts/checkpoint.sh" advance
+[[ $(git --git-dir="$tmp/remote" rev-parse ci/last-built) == "$latest" ]]
+git checkout -q main
 git push -q origin HEAD:refs/heads/update/source/pkg
 head=$(git rev-parse HEAD)
 printf '1\tupdate/source/broken\t%s\n2\tupdate/source/pkg\t%s\n' "$head" "$head" > "$tmp/prs"

@@ -52,6 +52,7 @@ jobs:
     with:
       output: ${{ matrix.entry.output }}
       package: ${{ matrix.entry.package }}
+      drv_path: ${{ matrix.entry.drvPath }}
       ref: ${{ github.event.pull_request.head.sha }}
       push_cache: false
       pre_check: false

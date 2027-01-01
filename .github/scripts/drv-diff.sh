@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # drv-diff.sh [--matrix] <base> <head>
-# An empty base requests a full build. --matrix includes versions for reporting.
+# An empty base requests a full build. --matrix includes drvPaths for caching and versions for reporting.
 #
 # Diffs the derivation paths of all buildable flake outputs
 # (.#packages / .#legacyPackages / .#checks on x86_64-linux) between two
@@ -106,5 +106,5 @@ jq -cn --argjson base "$BASE_JSON" --argjson head "$HEAD_JSON" --argjson matrix 
   [$head | keys[] as $k | select($head[$k].path != null and $head[$k].path != $base[$k].path) |
     if $matrix then
       ($k | split(".")) as $parts |
-      {output: $parts[0], package: ($parts[1:] | join(".")), version: ($head[$k].version // "")}
+      {output: $parts[0], package: ($parts[1:] | join(".")), drvPath: $head[$k].path, version: ($head[$k].version // "")}
     else $k end]'
