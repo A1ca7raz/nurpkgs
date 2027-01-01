@@ -102,9 +102,10 @@ if [[ -n $BASE ]]; then
   fi
 fi
 
-jq -cn --argjson base "$BASE_JSON" --argjson head "$HEAD_JSON" --argjson matrix "$matrix" '
+jq -cn --argjson base "$BASE_JSON" --argjson head "$HEAD_JSON" --argjson matrix "$matrix" --arg arch "$SYSTEM" '
   [$head | keys[] as $k | select($head[$k].path != null and $head[$k].path != $base[$k].path) |
     if $matrix then
       ($k | split(".")) as $parts |
-      {output: $parts[0], package: ($parts[1:] | join(".")), drvPath: $head[$k].path, version: ($head[$k].version // "")}
+      {output: $parts[0], arch: $arch, package: ($parts[1:] | join(".")),
+       drvPath: $head[$k].path, version: ($head[$k].version // "")}
     else $k end]'

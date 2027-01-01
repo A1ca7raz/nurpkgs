@@ -96,7 +96,8 @@ echo '{"pkg":{"path":"a","version":"1"},"a.b":{"path":"b","version":"2"},"meta":
 expect_failure "$scripts/drv-diff.sh" old broken
 BASE=new HEAD=new FULL_BUILD=true "$scripts/detect.sh"
 entries=$(sed -n 's/^entries=//p' "$GITHUB_OUTPUT")
-jq -e 'length == 2 and .[0].package == "a.b" and .[0].version == "2" and .[0].drvPath == "b"' <<< "$entries" >/dev/null
+jq -e 'length == 2 and all(.[]; .arch == "x86_64-linux") and
+  .[0].package == "a.b" and .[0].version == "2" and .[0].drvPath == "b"' <<< "$entries" >/dev/null
 
 echo "Cache keys: manual and matrix builds agree, only drvPath changes invalidate the key"
 GITHUB_OUTPUT="$tmp/manual" INSTALLABLE='.#packages.x86_64-linux."pkg"' "$scripts/cache-key.sh"

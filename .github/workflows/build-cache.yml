@@ -42,7 +42,7 @@ jobs:
           BASE="$base" .github/scripts/detect.sh
 
   build:
-    name: ${{ matrix.entry.output }}.${{ matrix.entry.package }}
+    name: ${{ matrix.entry.output }}.${{ matrix.entry.arch }}.${{ matrix.entry.package }}
     needs: detect
     if: needs.detect.outputs.entries != '' && needs.detect.outputs.entries != '[]'
     secrets:
@@ -55,6 +55,7 @@ jobs:
     uses: ./.github/workflows/builder.yml
     with:
       output: ${{ matrix.entry.output }}
+      arch: ${{ matrix.entry.arch }}
       package: ${{ matrix.entry.package }}
       drv_path: ${{ matrix.entry.drvPath }}
       push_cache: true
