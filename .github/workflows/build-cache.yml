@@ -42,6 +42,7 @@ jobs:
           BASE="$base" .github/scripts/detect.sh
 
   build:
+    name: ${{ matrix.entry.output }}.${{ matrix.entry.package }}
     needs: detect
     if: needs.detect.outputs.entries != '' && needs.detect.outputs.entries != '[]'
     secrets:
