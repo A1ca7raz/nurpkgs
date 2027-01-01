@@ -808,11 +808,11 @@
         "rust-overlay": []
       },
       "locked": {
-        "lastModified": 1797040510,
-        "narHash": "sha256-RO6HJB1wknrRzqvgvOruZ8xgarNOJE8bMTcZ5KYLLTw=",
+        "lastModified": 1798724046,
+        "narHash": "sha256-OaRalegx6K3BbfEqCusMmyo7jDBvrfxa2/fjKRVrJvI=",
         "owner": "Supreeeme",
         "repo": "xwayland-satellite",
-        "rev": "d3b6293004bb7f2874f11be3acb97f46bbebe288",
+        "rev": "b07912ded57dfbddfc1621cfafddcf88b4912f07",
         "type": "github"
       },
       "original": {
